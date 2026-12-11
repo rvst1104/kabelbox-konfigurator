@@ -104,14 +104,20 @@ export function fileList(m) {
     ]) });
     out.push({ id: 'csv', label: 'Teileliste', desc: 'CSV mit allen Teilen und Maßen', file: `${base}_teile.csv`, make: () => csv([['Teil', 'Breite mm', 'Länge mm', 'Stärke mm', 'Stück', 'Gewicht g'], ...m.prints.map(p => { const s = mbbox(p.printMesh).size; return [p.name, fmt(s[0]), fmt(s[1]), fmt(s[2]), p.qty, fmt(p.grams)]; })]) });
   } else if (m.tier === 'laser') {
-    out.push({ id: 'laser', label: 'Schnittdateien SVG und DXF', desc: `${m.sheets.length} Platte${m.sheets.length > 1 ? 'n' : ''} ${m.P.laser.sheetW} × ${m.P.laser.sheetH} mm, Schnittbreite eingerechnet`, file: `${base}_laser.zip`, make: () => zip([
+    const col = m.P.laser.cutColor || '#ff0000';
+    const cutSVG = (W, H, placed) => sheetSVG(W, H, placed, false).replace('#ff0000', col);
+    const ringsOf = placed => placed.flatMap(p => p.shapes.flatMap(sh => [sh.outer, ...sh.holes]));
+    const o = m.oneFile;
+    out.push({ id: 'all', label: 'Alle Teile in einer Datei (SVG)', desc: `${fmt(o.W)} × ${fmt(o.H)} mm, für Online-Laserdienste. Eine Datei, eine Grundgebühr.`, file: `${base}_alle_teile.svg`, make: () => cutSVG(o.W, o.H, o.placed) });
+    out.push({ id: 'laser', label: 'Alle Schnittdateien als ZIP', desc: `Alles in einer Datei plus ${m.sheets.length} Platte${m.sheets.length > 1 ? 'n' : ''} ${m.P.laser.sheetW} × ${m.P.laser.sheetH} mm für den Makerspace, je als SVG und DXF`, file: `${base}_laser.zip`, make: () => zip([
+      { name: 'alle_teile.svg', data: cutSVG(o.W, o.H, o.placed) },
+      { name: 'alle_teile.dxf', data: dxf(ringsOf(o.placed)) },
       ...m.sheets.flatMap((s, i) => [
-        { name: `platte_${i + 1}.svg`, data: sheetSVG(m.P.laser.sheetW, m.P.laser.sheetH, s, false) },
-        { name: `platte_${i + 1}.dxf`, data: dxf(s.flatMap(p => p.shapes.flatMap(sh => [sh.outer, ...sh.holes]))) },
+        { name: `platte_${i + 1}.svg`, data: cutSVG(m.P.laser.sheetW, m.P.laser.sheetH, s) },
+        { name: `platte_${i + 1}.dxf`, data: dxf(ringsOf(s)) },
       ]),
       { name: 'anleitung.md', data: instructions(m) },
     ]) });
-    out.push({ id: 'sheet1', label: 'Platte 1 als SVG', desc: 'Direkt zum Hochladen beim Laser-Dienst', file: `${base}_platte_1.svg`, make: () => sheetSVG(m.P.laser.sheetW, m.P.laser.sheetH, m.sheets[0] || [], false) });
     out.push({ id: 'csv', label: 'Teileliste', desc: 'CSV mit allen Teilen und Maßen', file: `${base}_teile.csv`, make: () => csv(cutList(m)) });
   } else {
     out.push({ id: 'plan', label: 'Bauplan', desc: 'SVG mit allen Platten, Dübel- und Ausschnittpositionen, bemaßt', file: `${base}_bauplan.svg`, make: () => planSVG(planItems(m), title(m)) });

@@ -54,10 +54,11 @@ export const DEFAULTS = {
   mat: { hybrid: 'mdf6', print: 'petg3', laser: 'pa4', wood: 'bu18' },
   cable: 'both', cableW: 45, cableH: 40, vents: true, feet: true, grip: true, color: '#3b4247',
   hyb: { skin: 2.4, arm: 30, cl: 0.25 },
-  laser: { kerf: 0.15, finger: 0, sheetW: 800, sheetH: 450 },
+  laser: { kerf: 0.15, finger: 0, sheetW: 800, sheetH: 450, cutColor: '#ff0000' },
   print: { cl: 0.15, bed: 256 },
   wood: { join: 'dowel' },
-  price: { m2: {}, cut: 1, laserM: 0.8, laserBase: 12 },
+  // Laser-Richtwerte abgeglichen mit Online-Diensten (Dez. 2026): Grundgebühr je Datei, € je Meter Schnitt, Versand
+  price: { m2: {}, cut: 1, laserMode: 'online', online: { m: 1.9, base: 15, ship: 10 }, own: { m: 0.8 } },
 };
 
 const AX = ['x', 'y', 'z'];
@@ -94,7 +95,17 @@ export function dims(P) {
   if (P.tier === 'hybrid' && lid === 'flap') { lid = 'top'; warn.push('Die Klappe nach vorne gibt es bei Hybrid noch nicht. Verwendet wird der Deckel oben.'); }
   const hyb = P.tier === 'hybrid';
   const wallT = hyb ? s + t : t;
-  const frontT = lid === 'flap' ? t + 1 : wallT;
+  // Klappe: sitzt zwischen den Seiten und dreht um eine Achse an der Unterkante.
+  // e = Rücksprung hinter die Vorderkante (Platz für das Achsloch), gb = Luft unten, damit die Kante frei dreht.
+  let flap = null;
+  if (lid === 'flap') {
+    const wood = P.tier === 'wood', half = v => Math.ceil(v * 2) / 2;
+    const e = wood ? 0 : half(0.21 * t + 2.3), gb = half(0.21 * t + 0.5);
+    flap = { e, gb, gs: wood ? 1.5 : 1, gt: 1.5, mag: wood ? 0.5 : 6.5, stop: wood ? 30 : 25 };
+    flap.axisY = e + t / 2; flap.axisZ = t + gb + t / 2;
+    flap.open = Math.PI / 2 + Math.min(0.35, Math.atan(gb / Math.max(1, e + t / 2)));
+  }
+  const frontT = flap ? flap.e + t : wallT;
   const botT = hyb ? s + t : t;
   const topT = hyb ? (lid === 'top' ? t : s + t) : t;
   let L, D, H;
@@ -104,7 +115,7 @@ export function dims(P) {
   if (L < minL || D < minD || H < minH) warn.push('Die Box ist zu klein für Material und Wandstärke. Die Maße wurden auf das Minimum angehoben.');
   L = clamp(L, minL, 1500); D = clamp(D, minD, 800); H = clamp(H, minH, 600);
   const inner = [L - 2 * wallT, D - wallT - frontT, H - botT - topT];
-  return { L, D, H, t, s, lid, wallT, frontT, botT, topT, inner, mat: m, warn, feetH: lid === 'flap' ? 10 : (P.feet ? 4 : 0) };
+  return { L, D, H, t, s, lid, wallT, frontT, botT, topT, inner, mat: m, warn, flap, feetH: P.feet ? 4 : 0 };
 }
 
 // ---------- Plattensatz für Fingerzinken (Laser, Druck) und stumpfe Stöße (Massivholz) ----------
@@ -133,16 +144,30 @@ function panelSet(d, mode) {
     add({ id: 'links', name: 'Seite links', n: 'x', b: B(0, t, 0, D, 0, H), prio: 2 });
     add({ id: 'rechts', name: 'Seite rechts (niedriger)', n: 'x', b: B(L - t, L, 0, D, 0, H - t - g), prio: 2 });
     add({ id: 'deckel', name: 'Schiebedeckel', n: 'z', b: B(t + g, L, t + g, D - t - g, H - t, H), joined: false, role: 'lid' });
-    add({ id: 'leiste_v', name: 'Laufleiste vorne', n: 'z', b: B(t, L - t, t, t + rw, H - 2 * t, H - t), joined: false, role: 'rail' });
-    add({ id: 'leiste_h', name: 'Laufleiste hinten', n: 'z', b: B(t, L - t, D - t - rw, D - t, H - 2 * t, H - t), joined: false, role: 'rail' });
+    add({ id: 'leiste_v', name: 'Laufleiste vorne', n: 'z', b: B(t, L - t, t, t + rw, H - 2 * t, H - t), joined: false, role: 'rail', wall: 'f' });
+    add({ id: 'leiste_h', name: 'Laufleiste hinten', n: 'z', b: B(t, L - t, D - t - rw, D - t, H - 2 * t, H - t), joined: false, role: 'rail', wall: 'b' });
+  } else if (lid === 'slideF') {
+    // Schiebedeckel von vorne: Vorderwand niedriger, Laufleisten an den Seiten
+    add({ id: 'boden', name: 'Boden', n: 'z', b: B(0, L, 0, D, 0, t), prio: 1 });
+    add({ id: 'front', name: 'Vorderwand (niedriger)', n: 'y', b: B(0, L, 0, t, 0, H - t - g), prio: 2 });
+    add({ id: 'rueck', name: 'Rückwand', n: 'y', b: B(0, L, D - t, D, 0, H), prio: 4 });
+    add({ id: 'links', name: 'Seite links', n: 'x', b: B(0, t, 0, D, 0, H), prio: 3 });
+    add({ id: 'rechts', name: 'Seite rechts', n: 'x', b: B(L - t, L, 0, D, 0, H), prio: 3 });
+    add({ id: 'deckel', name: 'Schiebedeckel', n: 'z', b: B(t + g, L - t - g, 0, D - t - g, H - t, H), joined: false, role: 'lid' });
+    add({ id: 'leiste_l', name: 'Laufleiste links', n: 'z', b: B(t, t + rw, t, D - t, H - 2 * t, H - t), joined: false, role: 'rail', wall: 'l' });
+    add({ id: 'leiste_r', name: 'Laufleiste rechts', n: 'z', b: B(L - t - rw, L - t, t, D - t, H - 2 * t, H - t), joined: false, role: 'rail', wall: 'r' });
   } else {
-    const y0 = t + 1;
-    add({ id: 'klappe', name: 'Klappe (Front)', n: 'y', b: B(0, L, 0, t, 0, H), joined: false, role: 'lid' });
-    add({ id: 'boden', name: 'Boden', n: 'z', b: B(0, L, y0, D, 0, t), prio: 1 });
-    add({ id: 'oben', name: 'Oberseite', n: 'z', b: B(0, L, y0, D, H - t, H), prio: butt ? 4 : 1 });
+    // Klappe: zwischen den Seiten, dreht unten um Achszapfen (Laser/Druck) oder Dübel (Holz)
+    const f = d.flap;
+    add({ id: 'boden', name: 'Boden', n: 'z', b: B(0, L, 0, D, 0, t), prio: 1 });
+    add({ id: 'oben', name: 'Oberseite', n: 'z', b: B(0, L, 0, D, H - t, H), prio: butt ? 4 : 1 });
     add({ id: 'rueck', name: 'Rückwand', n: 'y', b: B(0, L, D - t, D, 0, H), prio: 3 });
-    add({ id: 'links', name: 'Seite links', n: 'x', b: B(0, t, y0, D, 0, H), prio: 2 });
-    add({ id: 'rechts', name: 'Seite rechts', n: 'x', b: B(L - t, L, y0, D, 0, H), prio: 2 });
+    add({ id: 'links', name: 'Seite links', n: 'x', b: B(0, t, 0, D, 0, H), prio: 2 });
+    add({ id: 'rechts', name: 'Seite rechts', n: 'x', b: B(L - t, L, 0, D, 0, H), prio: 2 });
+    add({ id: 'klappe', name: 'Klappe (Front)', n: 'y', b: B(t + f.gs, L - t - f.gs, f.e, f.e + t, t + f.gb, H - t - f.gt), joined: false, role: 'lid' });
+    const ys = f.e + t + f.mag, S = f.stop;
+    add({ id: 'anschlag_l', name: 'Anschlagklotz', n: 'y', b: B(t, t + S, ys, ys + t, H - t - S, H - t), joined: false, role: 'stop' });
+    add({ id: 'anschlag_r', name: 'Anschlagklotz', n: 'y', b: B(L - t - S, L - t, ys, ys + t, H - t - S, H - t), joined: false, role: 'stop' });
   }
   return ps;
 }
@@ -222,11 +247,11 @@ function makeCuts(P, d, g) {
   for (const sd of sides) {
     if (sd === 'b') {
       const top = g.backTop;
-      cuts.push({ axis: 'y', range: g.yB, kind: 'cable', poly: fromBottom ? uNotch(d.L / 2, 0, w, h, 1) : uNotch(d.L / 2, top, w, h, -1) });
+      cuts.push({ axis: 'y', range: g.yB, kind: 'cable', side: 'b', poly: fromBottom ? uNotch(d.L / 2, 0, w, h, 1) : uNotch(d.L / 2, top, w, h, -1) });
     } else {
       const top = sd === 'l' ? g.topL : g.topR;
       const uc = (g.ySide[0] + g.ySide[1]) / 2;
-      cuts.push({ axis: 'x', range: sd === 'l' ? g.xL : g.xR, kind: 'cable', poly: fromBottom ? uNotch(uc, 0, w, h, 1) : uNotch(uc, top, w, h, -1) });
+      cuts.push({ axis: 'x', range: sd === 'l' ? g.xL : g.xR, kind: 'cable', side: sd, poly: fromBottom ? uNotch(uc, 0, w, h, 1) : uNotch(uc, top, w, h, -1) });
     }
   }
   if (P.vents) {
@@ -270,7 +295,8 @@ function cutPolys(p, cuts) {
 
 function panelShapes(p, cuts) {
   const [a, b] = UV[p.n];
-  const base = [{ outer: rect(p.b[a][0], p.b[b][0], p.b[a][1], p.b[b][1]), holes: [] }];
+  let base = [{ outer: rect(p.b[a][0], p.b[b][0], p.b[a][1], p.b[b][1]), holes: [] }];
+  if (p.add && p.add.length) base = boolOp('union', base, p.add);
   // Ausschnitte an der Plattenkante etwas über die Kante hinaus verlängern, sonst entstehen entartete Löcher
   const ext = (lo, hi, k) => [Math.abs(lo - p.b[k][0]) < 1e-6 ? lo - 1 : lo, Math.abs(hi - p.b[k][1]) < 1e-6 ? hi + 1 : hi];
   const remRect = r => { const [u0, u1] = ext(r[a][0], r[a][1], a), [v0, v1] = ext(r[b][0], r[b][1], b); return rect(u0, v0, u1, v1); };
@@ -290,9 +316,10 @@ function gripHoles(p, d) {
   const { L, D, H } = d;
   if (p.id === 'deckel') {
     if (d.lid === 'slide') return [stadium(p.b.x[1] - 32, (p.b.y[0] + p.b.y[1]) / 2, 50, 20, false)];
+    if (d.lid === 'slideF') return [stadium(L / 2, p.b.y[0] + 32, 50, 20, true)];
     return [stadium(L / 2, D / 2, 50, 20, true)];
   }
-  if (p.id === 'klappe') return [uNotch(L / 2, H, 36, 14, -1)];
+  if (p.id === 'klappe') return [uNotch(L / 2, p.b.z[1], 36, 14, -1)];
   return [];
 }
 
@@ -384,12 +411,14 @@ function hybridSet(d) {
   add({ id: 'links', name: 'Seite links', n: 'x', nb: B(s, s + t, s + t, D - s - t, s + t, Hw) });
   add({ id: 'rechts', name: 'Seite rechts', n: 'x', nb: B(L - s - t, L - s, s + t, D - s - t, s + t, Hw) });
   if (lid === 'top') add({ id: 'deckel', name: 'Deckel', n: 'z', nb: B(0, L, 0, D, Hw, H), joined: false, role: 'lid', noShrink: true });
+  else if (lid === 'slideF') add({ id: 'deckel', name: 'Schiebedeckel', n: 'z', nb: B(s, L - s, 0, D - s, Hw, Hw + t), joined: false, role: 'lid', openMinY: true });
   else add({ id: 'deckel', name: 'Schiebedeckel', n: 'z', nb: B(s, L, s, D - s, Hw, Hw + t), joined: false, role: 'lid', shrinkMaxX: false });
   for (const p of ps) {
     p.b = { x: [...p.nb.x], y: [...p.nb.y], z: [...p.nb.z] };
     if (p.noShrink) continue;
     for (const k of UV[p.n]) { p.b[k][0] += sl; p.b[k][1] -= sl; }
     if (p.shrinkMaxX === false) p.b.x[1] = L;
+    if (p.openMinY) p.b.y[0] = 0;
   }
   return { ps, Hw };
 }
@@ -398,15 +427,16 @@ function hybridConnectors(d, P, ps, Hw) {
   const { L, D, H, t, s, lid } = d, cl = P.hyb.cl, lip = 2.4, band = 6;
   const Sd = s + t + cl + lip;
   const a = Math.max(Sd + 8, Math.min(P.hyb.arm, L / 2 - 5, D / 2 - 5, Hw / 2 - 2));
-  const dil = ps.filter(p => p.joined || lid === 'slide').map(p => {
+  const slide = lid === 'slide' || lid === 'slideF';
+  const dil = ps.filter(p => p.joined || slide).map(p => {
     const b = dilate(p.nb, cl);
-    if (p.role === 'lid') b.x[1] = L + 50;
+    if (p.role === 'lid') { if (lid === 'slideF') b.y[0] = -50; else b.x[1] = L + 50; }
     return b;
   });
   const out = [];
   for (const level of ['unten', 'oben']) for (const sy of [0, 1]) for (const sx of [0, 1]) {
-    const fz = level === 'unten' ? 'min' : (lid === 'slide' ? 'max' : null);
-    const zr = level === 'unten' ? [0, a] : (lid === 'slide' ? [H - a, H] : [Hw - a, Hw]);
+    const fz = level === 'unten' ? 'min' : (slide ? 'max' : null);
+    const zr = level === 'unten' ? [0, a] : (slide ? [H - a, H] : [Hw - a, Hw]);
     const R = { x: sx ? [L - a, L] : [0, a], y: sy ? [D - a, D] : [0, a], z: zr };
     const dx = x => (sx ? L - x : x), dy = y => (sy ? D - y : y);
     const dz = z => (fz === 'min' ? z : fz === 'max' ? H - z : Infinity);
@@ -494,18 +524,42 @@ export function build(P) {
     const ps = panelSet(d, mode);
     const fw = tier === 'laser' ? (P.laser.finger > 0 ? P.laser.finger : clamp(3 * t, 10, 20)) : clamp(4 * t, 12, 20);
     resolve(ps, mode, fw, P.wood.join);
-    const y0 = lid === 'flap' ? t + 1 : 0;
+    const isSlide = lid === 'slide' || lid === 'slideF';
     const geo = {
-      xL: [0, t], xR: [L - t, L], yB: [D - t, D], ySide: lid === 'flap' ? [y0, D - t] : [t, D - t],
+      xL: [0, t], xR: [L - t, L], yB: [D - t, D], ySide: lid === 'flap' ? [d.flap.e + t, D - t] : [t, D - t],
       topL: lid === 'top' ? H - t : H, topR: lid === 'top' ? H - t : (lid === 'slide' ? H - t - (mode === 'butt' ? 1 : 0.6) : H),
       backTop: lid === 'top' ? H - t : H,
-      zIn: [t, lid === 'top' ? H - t : (lid === 'slide' ? H - 2 * t : H - t)], xIn: [t, L - t],
+      zIn: [t, lid === 'top' ? H - t : (isSlide ? H - 2 * t : H - t)], xIn: [t, L - t],
       vent: tier === 'wood' ? 'hole' : 'slot', ventMargin: 16,
     };
     const cuts = makeCuts(P, d, geo);
+    // Laufleisten an Kabelaussparungen unterbrechen, sonst versperren sie den Schlitz
+    for (const rl of ps.filter(p => p.role === 'rail')) {
+      const ax = rl.wall === 'l' || rl.wall === 'r' ? 'y' : 'x';
+      const gaps = cuts.filter(c => c.kind === 'cable' && c.side === rl.wall).map(c => { const b = bbox([{ outer: c.poly, holes: [] }]); return [b.x0 - 3, b.x1 + 3]; });
+      if (!gaps.length) continue;
+      const segs = subtractIntervals(rl.b[ax], gaps).filter(([a, b]) => b - a > 15);
+      ps.splice(ps.indexOf(rl), 1, ...segs.map(([a, b], i) => {
+        const nb = { x: [...rl.b.x], y: [...rl.b.y], z: [...rl.b.z] }; nb[ax] = [a, b];
+        return { ...rl, id: `${rl.id}_${i}`, b: nb, remove: [], marks: [], name: segs.length > 1 ? `${rl.name} (${i + 1}/${segs.length})` : rl.name };
+      }));
+    }
+    // Klappe: Achszapfen und Lagerlöcher (Laser/Druck) oder Dübelachse (Holz)
+    if (lid === 'flap') {
+      const f = d.flap, fl = ps.find(p => p.id === 'klappe'), sides = ps.filter(p => p.id === 'links' || p.id === 'rechts');
+      if (mode === 'finger') {
+        const z0 = f.axisZ - t / 2, z1 = f.axisZ + t / 2;
+        fl.add = [rect(0, z0, fl.b.x[0], z1), rect(fl.b.x[1], z0, L, z1)];
+        for (const sp of sides) sp.extraHoles = [circle(f.axisY, f.axisZ, t * Math.SQRT1_2 + 0.35, 32)];
+      } else {
+        const dw = t >= 15 ? 8 : 6;
+        for (const sp of sides) sp.marks.push({ kind: 'face', u: f.axisY, v: f.axisZ, d: dw, depth: 0 });
+        fl.marks.push({ kind: 'edge', u: fl.b.x[0], v: f.axisZ, du: 1, dv: 0, d: dw + 0.5, depth: 20 }, { kind: 'edge', u: fl.b.x[1], v: f.axisZ, du: -1, dv: 0, d: dw + 0.5, depth: 20 });
+      }
+    }
     const color = tier === 'print' ? P.color : d.mat.color;
     for (const p of ps) {
-      p.holes = P.grip ? gripHoles(p, d) : [];
+      p.holes = [...(P.grip ? gripHoles(p, d) : []), ...(p.extraHoles || [])];
       const shapes = panelShapes(p, cuts);
       const tp = thick(p);
       parts3d.push({ id: p.id, name: p.name, mesh: panelMesh(p, shapes), color, group: p.role === 'lid' ? 'lid' : 'body', kind: tier === 'print' ? 'print' : 'panel' });
@@ -534,7 +588,7 @@ export function build(P) {
   // Füße als Vorschau
   if (d.feetH > 0) {
     const fs = 18, fh = d.feetH, ins = 12;
-    for (const [fx, fy] of [[ins, ins + (lid === 'flap' ? t : 0)], [L - ins - fs, ins + (lid === 'flap' ? t : 0)], [ins, D - ins - fs], [L - ins - fs, D - ins - fs]]) {
+    for (const [fx, fy] of [[ins, ins], [L - ins - fs, ins], [ins, D - ins - fs], [L - ins - fs, D - ins - fs]]) {
       const b = { x: [fx, fx + fs], y: [fy, fy + fs], z: [-fh, 0] };
       parts3d.push({ id: 'fuss', name: 'Fuß', mesh: orthoSolid([...b.x], [...b.y], [...b.z], () => true), color: '#2a2a2a', group: 'body', kind: 'hw' });
     }
@@ -551,10 +605,10 @@ export function build(P) {
     hw.push({ item: 'Hartwachsöl', qty: '1', note: 'zum Schutz der Oberfläche' });
   }
   if (lid === 'flap') {
-    hw.push({ item: `Klavierband (Stangenscharnier) ${Math.max(100, Math.floor((L - 20) / 50) * 50)} mm`, qty: '1', note: tier === 'wood' ? 'mit 3 × 12 mm Schrauben' : 'mit 2K-Epoxid kleben' });
-    hw.push({ item: 'Magnetschnäpper, klein', qty: '2', note: 'hält die Klappe zu' });
-    hw.push({ item: 'Gummifüße, 10 mm hoch', qty: '4', note: 'damit die Klappe frei aufschwingt' });
-  } else if (P.feet) hw.push({ item: 'Filzgleiter oder Gummifüße', qty: '4', note: 'schont den Boden und lässt Luft unten durch' });
+    if (tier === 'wood') hw.push({ item: `Messingstab oder Holzdübel Ø ${t >= 15 ? 8 : 6} mm, 2 Stück à ${Math.round(t + 15)} mm`, qty: '2', note: 'Drehachse der Klappe, nur in die Seite kleben' });
+    hw.push({ item: 'Neodym-Scheibenmagnet Ø 10 × 3 mm', qty: '4', note: tier === 'wood' ? 'je zwei in Klappe und Anschlagklotz einlassen' : 'je einer auf Klappe und Anschlagklotz kleben (Polung beachten)' });
+  }
+  if (P.feet) hw.push({ item: 'Filzgleiter oder Gummifüße', qty: '4', note: 'schont den Boden und lässt Luft unten durch' });
   if (P.cable !== 'none') hw.push({ item: 'Bürstenleiste oder Kantenschutzprofil', qty: '', note: 'optional, für saubere Kabeldurchlässe' });
 
   const stats = {};
@@ -564,7 +618,7 @@ export function build(P) {
   stats.printCount = prints.reduce((a, p) => a + p.qty, 0);
 
   // Platten/Druckbetten belegen
-  let sheets = null, plates = null;
+  let sheets = null, plates = null, oneFile = null;
   if (tier === 'laser') {
     const items = flat.map(f => {
       const sh = offset(f.shapes, P.laser.kerf / 2);
@@ -575,6 +629,11 @@ export function build(P) {
     sheets = r.sheets.map(sheet => sheet.map(p => ({ label: p.it.label, shapes: mapShapes(p.rot ? rot90(p.it.shapes) : p.it.shapes, ([x, y]) => [x + p.x, y + p.y]) })));
     if (r.tooBig.length) warn.push(`Mindestens ein Teil passt nicht auf eine Platte von ${P.laser.sheetW} × ${P.laser.sheetH} mm. Vergrößere das Plattenformat.`);
     stats.cutLen = items.reduce((a, it) => a + perimeter(it.shapes), 0) / 1000;
+    // Alles in einer Datei: Online-Dienste rechnen pro Datei eine Grundgebühr
+    const one = nest(items, 1000, 4000, 4, 5).sheets[0] || [];
+    const oh = Math.ceil(Math.max(10, ...one.map(p => p.y + p.h)) + 5), ow = Math.ceil(Math.max(10, ...one.map(p => p.x + p.w)) + 5);
+    oneFile = { W: ow, H: oh, placed: one.map(p => ({ label: p.it.label, shapes: mapShapes(p.rot ? rot90(p.it.shapes) : p.it.shapes, ([x, y]) => [x + p.x, y + p.y]) })) };
+    stats.usedArea = (ow * oh) / 1e6;
   }
   if (tier === 'print' || tier === 'hybrid') {
     const bed = P.print.bed;
@@ -594,7 +653,7 @@ export function build(P) {
   if (!P.vents) warn.push('Ohne Lüftung kann sich Wärme stauen, besonders mit Netzteilen. Lass die Lüftung an, wenn Netzteile in die Box kommen.');
   if (tier === 'print' && P.mat.print === 'petg3' && L > 450) warn.push('Bei langen Boxen aus 3 mm PETG biegt sich der Deckel leicht. 4 mm ist steifer.');
 
-  return { P, d, tier, lid, parts3d, flat, prints, hw, stats, sheets, plates, cost, steps, warn, slug };
+  return { P, d, tier, lid, parts3d, flat, prints, hw, stats, sheets, plates, oneFile, cost, steps, warn, slug };
 }
 
 function countMarks(flat) { return flat.reduce((a, f) => a + (f.marks || []).filter(m => m.kind === 'edge').length, 0); }
@@ -614,10 +673,18 @@ function costing(P, d, flat, prints, stats, sheets) {
     lines.push({ label: `${m.name}, ca. ${Math.round(stats.grams)} g Filament`, eur: (stats.grams / 1000) * m.eur });
     lines.push({ label: 'Kleber', eur: 6 });
   } else if (P.tier === 'laser') {
-    const sa = (P.laser.sheetW * P.laser.sheetH) / 1e6, n = sheets ? sheets.length : 1;
-    lines.push({ label: `${m.name}, ${n} Platte${n > 1 ? 'n' : ''} ${P.laser.sheetW} × ${P.laser.sheetH} mm`, eur: n * sa * m.eur });
-    lines.push({ label: `Laserzeit, ca. ${stats.cutLen.toFixed(1)} m Schnitt`, eur: stats.cutLen * P.price.laserM });
-    lines.push({ label: 'Grundgebühr Laser-Dienst', eur: P.price.laserBase });
+    const cut = stats.cutLen.toFixed(1).replace('.', ',');
+    if (P.price.laserMode === 'own') {
+      const sa = (P.laser.sheetW * P.laser.sheetH) / 1e6, n = sheets ? sheets.length : 1;
+      lines.push({ label: `${m.name}, ${n} Platte${n > 1 ? 'n' : ''} ${P.laser.sheetW} × ${P.laser.sheetH} mm`, eur: n * sa * m.eur });
+      lines.push({ label: `Laserzeit im Makerspace, ca. ${cut} m Schnitt`, eur: stats.cutLen * P.price.own.m });
+    } else {
+      const o = P.price.online;
+      lines.push({ label: `${m.name}, belegte Fläche ${stats.usedArea.toFixed(2).replace('.', ',')} m²`, eur: stats.usedArea * m.eur * 1.2 });
+      lines.push({ label: `Laserschnitt, ca. ${cut} m`, eur: stats.cutLen * o.m });
+      lines.push({ label: 'Grundgebühr für eine Datei', eur: o.base });
+      lines.push({ label: 'Versand', eur: o.ship });
+    }
     lines.push({ label: 'Holzleim', eur: 4 });
   } else {
     lines.push({ label: `${m.name}, ${area.toFixed(2)} m² plus 25 % Verschnitt`, eur: area * 1.25 * m.eur });
@@ -625,8 +692,8 @@ function costing(P, d, flat, prints, stats, sheets) {
     lines.push({ label: P.wood.join === 'screw' ? 'Schrauben und Leim' : 'Dübel und Leim', eur: 8 });
     lines.push({ label: 'Hartwachsöl (Anteil)', eur: 6 });
   }
-  if (d.lid === 'flap') lines.push({ label: 'Klavierband, Magnetschnäpper, Gummifüße', eur: 14 });
-  else if (P.feet) lines.push({ label: 'Filzgleiter', eur: 3 });
+  if (d.lid === 'flap') lines.push({ label: P.tier === 'wood' ? 'Magnete und Messingstab für die Klappe' : 'Magnete für die Klappe', eur: P.tier === 'wood' ? 7 : 4 });
+  if (P.feet) lines.push({ label: 'Filzgleiter', eur: 3 });
   const total = lines.reduce((a, l) => a + l.eur, 0);
   return { lines, total };
 }
@@ -648,7 +715,7 @@ function buildSteps(P, d, flat, prints, conn, sheets, plates) {
       s.push('Die vier oberen Ecken auf die Wandkanten setzen und bis zum Anschlag herunterdrücken.');
       s.push(`Den Deckel auf die Box legen. Die vier Zentrierwinkel innen in die Ecken stellen (sie liegen an den Ecken an), Kleber oben drauf, Deckel auflegen und beschweren. So sitzen sie später genau.`);
     } else {
-      s.push('Die vier oberen Ecken aufsetzen. Den Schiebedeckel von rechts durch die offenen Schlitze der rechten Ecken einschieben.');
+      s.push(lid === 'slideF' ? 'Die vier oberen Ecken aufsetzen. Den Schiebedeckel von vorne durch die offenen Schlitze der vorderen Ecken einschieben.' : 'Die vier oberen Ecken aufsetzen. Den Schiebedeckel von rechts durch die offenen Schlitze der rechten Ecken einschieben.');
     }
     s.push('Für eine dauerhafte Box die Platten mit wenig Montagekleber in den Schlitzen sichern. Ohne Kleber bleibt die Box zerlegbar.');
   } else if (P.tier === 'print') {
@@ -656,7 +723,9 @@ function buildSteps(P, d, flat, prints, conn, sheets, plates) {
     if (flat.some(f => f.pieces > 1)) s.push('Geteilte Wände zuerst zusammensetzen: Schwalbenschwänze trocken einstecken, auf einer ebenen Fläche ausrichten, dann mit dünnflüssigem Sekundenkleber von hinten verkleben und Aktivator aufsprühen.');
     s.push('Zinken trocken zusammenstecken und prüfen. Klemmt es, im Tool das Spiel um 0,05 mm erhöhen. Dann Boden, Rückwand, Seiten und Vorderwand nacheinander verkleben.');
   } else if (P.tier === 'laser') {
-    s.push(`Die Schnittdateien (SVG oder DXF) bei einem Laser-Dienst oder im Makerspace hochladen: ${d.mat.name}, ${sheets ? sheets.length : 1} Platte${sheets && sheets.length > 1 ? 'n' : ''} ${P.laser.sheetW} × ${P.laser.sheetH} mm. Rote Linien sind Schnitte. Die Schnittbreite (${P.laser.kerf} mm) ist schon eingerechnet.`);
+    s.push(P.price.laserMode === 'own'
+      ? `Die Plattendateien (SVG oder DXF) im Makerspace laden: ${d.mat.name}, ${sheets ? sheets.length : 1} Platte${sheets && sheets.length > 1 ? 'n' : ''} ${P.laser.sheetW} × ${P.laser.sheetH} mm. Die Schnittbreite (${P.laser.kerf} mm) ist schon eingerechnet.`
+      : `Die Datei „alle Teile“ beim Online-Laserdienst hochladen und ${d.mat.name} wählen. Eine Datei statt mehrerer spart die Grundgebühr pro Datei. Vorher prüfen, welche Linienfarbe der Dienst als Schnitt erwartet (eingestellt: ${P.laser.cutColor === '#0000ff' ? 'Blau' : 'Rot'}). Die Schnittbreite (${P.laser.kerf} mm) ist schon eingerechnet.`);
     s.push('Teile vorsichtig aus der Platte lösen, Brandkanten bei Bedarf mit 180er Papier anschleifen.');
     s.push('Zinken trocken zusammenstecken. Sitzt es zu locker, im Tool die Schnittbreite um 0,02 mm erhöhen. Ist es zu stramm, verringern.');
     s.push('Holzleim dünn in die Zinken streichen. Boden, Rückwand und Seiten zusammenstecken, Vorderwand zuletzt. Mit Malerkrepp fixieren und eine Stunde trocknen lassen.');
@@ -672,12 +741,20 @@ function buildSteps(P, d, flat, prints, conn, sheets, plates) {
   }
   if (P.tier !== 'hybrid') {
     if (lid === 'top') s.push('Die vier Deckelränder mit 1 mm Abstand zur Wand unter den Deckel kleben. Sie halten den Deckel auf der Box.');
-    if (lid === 'slide') s.push('Die beiden Laufleisten innen an Vorder- und Rückwand kleben, oben bündig mit der rechten Seitenwand. Den Deckel von rechts auf die Leisten schieben.');
+    if (lid === 'slide') s.push('Die Laufleisten innen an Vorder- und Rückwand kleben, oben bündig mit der rechten Seitenwand. Den Deckel von rechts auf die Leisten schieben.');
+    if (lid === 'slideF') s.push('Die Laufleisten innen an die beiden Seiten kleben, oben bündig mit der Vorderwand. Den Deckel von vorne auf die Leisten schieben.');
   }
   if (lid === 'flap') {
-    s.push('Gummifüße unter den Boden kleben. Das Klavierband außen an die Unterkante der Klappe und unter den Boden setzen, sodass die Achse an der vorderen Unterkante liegt.');
-    s.push('Zwei Magnetschnäpper innen unter die Oberseite setzen, die Gegenstücke auf die Klappe.');
-  } else if (P.feet) s.push('Filzgleiter unter die Ecken kleben, damit unten Luft nachströmen kann.');
+    const f = d.flap;
+    if (P.tier === 'wood') {
+      s.push(`Klappe einbauen: Sie sitzt zwischen den Seiten und dreht um zwei Achsen an der Unterkante. In beide Seiten an der Markierung ein Loch Ø ${t >= 15 ? 8 : 6} mm durchbohren (Mitte ${r1(f.axisY)} mm hinter der Vorderkante, ${r1(f.axisZ)} mm über der Unterkante). In die Stirnseiten der Klappe ${t >= 15 ? 8.5 : 6.5} mm, 20 mm tief bohren. Klappe zwischen die Seiten halten und die Stäbe von außen durchschieben. Leim nur ins Seitenloch, die Klappe muss sich frei drehen.`);
+      s.push('Die beiden Anschlagklötze innen oben in die Ecken leimen, sodass die geschlossene Klappe bündig mit der Vorderkante steht. In Klappe und Klötze je zwei Magnete mit dem Forstnerbohrer (Ø 10 mm, 3 mm tief) einlassen und mit 2K-Kleber sichern. Vorher die Polung prüfen.');
+    } else {
+      s.push(`Klappe einbauen: An der Unterkante hat sie zwei Zapfen, die in den runden Löchern der Seiten drehen. Beim Verleimen zuerst eine Seite ansetzen, die Klappe mit dem Zapfen ins Loch stecken, dann die zweite Seite aufsetzen. Kein Leim an Zapfen und Löcher. Die Klappe steht ${r1(f.e)} mm hinter der Vorderkante.`);
+      s.push('Die beiden Anschlagklötze innen oben in die Ecken kleben (an Seite und Oberseite). Je einen Magnet auf Klotz und Klappe kleben, vorher die Polung prüfen. Geöffnet liegt die Klappe vorne flach auf.');
+    }
+  }
+  if (P.feet) s.push('Filzgleiter unter die Ecken kleben, damit unten Luft nachströmen kann.');
   s.push('Steckdosenleiste einlegen, Netzkabel durch die Aussparung führen. Netzteile so stecken, dass Luft um sie herum bleibt.');
   return s;
 }

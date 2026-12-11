@@ -26,7 +26,7 @@ export function createViewer(host) {
   const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.18 }));
   root.add(shadow);
 
-  let state = { explode: 0, open: 0, openTarget: 0, lid: 'top', size: [400, 160, 140], feet: 0 };
+  let state = { explode: 0, open: 0, openTarget: 0, lid: 'top', size: [400, 160, 140], feet: 0, flapAngle: 1.57 };
   let items = [];
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -41,7 +41,7 @@ export function createViewer(host) {
   function set(model, refit) {
     clear();
     const { L, D, H, feetH } = model.d;
-    state.size = [L, D, H]; state.lid = model.lid; state.feet = feetH;
+    state.size = [L, D, H]; state.lid = model.lid; state.feet = feetH; state.flapAngle = model.d.flap ? model.d.flap.open : 1.57;
     const cx = L / 2, cy = D / 2, cz = H / 2;
     const mats = new Map();
     const matFor = (color, kind) => {
@@ -54,7 +54,7 @@ export function createViewer(host) {
     };
     const edgeMat = new THREE.LineBasicMaterial({ color: 0x1b1f1d, transparent: true, opacity: 0.35 });
     // Drehpunkt des Deckels
-    if (model.lid === 'flap') lidPivot.position.set(0, 0, 0);
+    if (model.lid === 'flap') lidPivot.position.set(0, model.d.flap.axisY, model.d.flap.axisZ);
     else if (model.lid === 'top') lidPivot.position.set(0, D, H);
     else lidPivot.position.set(0, 0, 0);
     lidInner.position.set(-lidPivot.position.x, -lidPivot.position.y, -lidPivot.position.z);
@@ -91,9 +91,10 @@ export function createViewer(host) {
     const o = state.open, [L, D, H] = state.size;
     lidPivot.rotation.set(0, 0, 0);
     lidInner.position.set(-lidPivot.position.x, -lidPivot.position.y, -lidPivot.position.z);
-    if (state.lid === 'flap') lidPivot.rotation.x = o * 1.45;
+    if (state.lid === 'flap') lidPivot.rotation.x = o * state.flapAngle;
     else if (state.lid === 'top') { lidPivot.rotation.x = -o * 1.2; lidPivot.position.z = H + o * 6; }
-    else lidInner.position.x = o * L * 0.62;
+    else if (state.lid === 'slideF') lidInner.position.y -= o * D * 0.62;
+    else lidInner.position.x += o * L * 0.62;
   }
 
   function fit() {

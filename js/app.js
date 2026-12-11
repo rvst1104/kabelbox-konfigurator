@@ -46,7 +46,12 @@ import { mbbox } from './mesh.js';
     $('#colorWrap').hidden = !(P.tier === 'hybrid' || P.tier === 'print');
     const flapOff = P.tier === 'hybrid';
     $('#flapOpt input').disabled = flapOff;
-    $('#lidHint').textContent = flapOff ? 'Die Klappe gibt es bei Hybrid noch nicht.' : P.lid === 'flap' ? 'Klappt nach vorne auf, mit Klavierband und Magnetschnäppern. Braucht Füße.' : P.lid === 'slide' ? 'Wird nach rechts herausgezogen.' : '';
+    $('#lidHint').textContent = flapOff ? 'Die Klappe gibt es bei Hybrid noch nicht.' : ({
+      flap: P.tier === 'wood' ? 'Dreht unten auf zwei Messingstäben, Magnete halten sie zu. Offen liegt sie flach vor der Box.' : 'Dreht unten auf zwei angeschnittenen Zapfen, Magnete halten sie zu. Kein Scharnier nötig.',
+      slide: 'Wird zur rechten Seite herausgezogen. Rechts braucht es etwas Platz.',
+      slideF: 'Wird nach vorne herausgezogen. Gut, wenn die Box zwischen Möbeln steht.',
+      top: 'Wird abgehoben. Innen halten ihn Leisten in Position.',
+    })[P.lid] || '';
     for (const el of $$('.fine [data-tier]')) el.style.display = el.dataset.tier.split(' ').includes(P.tier) ? 'block' : 'none';
     const pr = PRESETS.find(p => P.dimMode === 'outer' && p.L === P.L && p.D === P.D && p.H === P.H);
     $('#preset').value = pr ? pr.id : '';
@@ -65,7 +70,7 @@ import { mbbox } from './mesh.js';
     if (el.id === 'explode') { viewer?.setExplode(+el.value); return; }
     const k = el.dataset?.k;
     if (!k) return;
-    if (e.type === 'input' && el.closest('.pane')) return;
+    if (e.type === 'input' && el.closest('.pane.res')) return;
     if (el.type === 'radio' && !el.checked) return;
     let v = el.type === 'checkbox' ? el.checked : el.value;
     if (el.type === 'number') { v = parseFloat(String(v).replace(',', '.')); if (!Number.isFinite(v)) return; }
@@ -119,21 +124,21 @@ import { mbbox } from './mesh.js';
   function renderResults(m) {
     const d = m.d;
     $('#tape').textContent = `${fmt(d.L)} × ${fmt(d.D)} × ${fmt(d.H)} mm`;
-    const figs = [
-      ['Außenmaß', `${fmt(d.L / 10)} × ${fmt(d.D / 10)} × ${fmt(d.H / 10)}`, d.feetH ? `cm, plus ${d.feetH} mm Füße` : 'cm, L × T × H'],
-      ['Innenmaß', `${fmt(d.inner[0] / 10)} × ${fmt(d.inner[1] / 10)} × ${fmt(d.inner[2] / 10)}`, 'cm nutzbar'],
-      ['Kosten', `ca. ${ef.format(m.cost.total)}`, 'Richtwert ohne Werkzeug'],
-    ];
-    if (m.tier === 'hybrid') figs.push(['Druckteile', `${m.stats.printCount} Teile`, `${Math.round(m.stats.grams)} g PETG, ${flat(m)} Platten`]);
-    if (m.tier === 'print') figs.push(['Druck', `${Math.round(m.stats.grams)} g`, `${m.stats.printCount} Teile, ca. ${Math.max(1, Math.round(m.stats.printHours))} h, ${m.plates.length} Druckplatte${m.plates.length > 1 ? 'n' : ''}`]);
-    if (m.tier === 'laser') figs.push(['Laser', `${m.sheets.length} Platte${m.sheets.length > 1 ? 'n' : ''}`, `${fmt(m.stats.cutLen)} m Schnitt, ${m.flat.length} Teile`]);
-    if (m.tier === 'wood') figs.push(['Zuschnitt', `${m.flat.length} Teile`, `${d.mat.name}`]);
-    $('#figs').innerHTML = figs.map(([a, b, c]) => `<div class="fig"><span>${esc(a)}</span><b>${esc(b)}</b><small>${esc(c)}</small></div>`).join('');
+    $('#innerInfo').textContent = `Innen nutzbar: ${fmt(d.inner[0])} × ${fmt(d.inner[1])} × ${fmt(d.inner[2])} mm${d.feetH ? `, außen plus ${d.feetH} mm Füße` : ''}`;
+    let x = ['', ''];
+    if (m.tier === 'hybrid') x = ['Druck', `${m.stats.printCount} Teile, ${Math.round(m.stats.grams)} g`];
+    if (m.tier === 'print') x = ['Druck', `${Math.round(m.stats.grams)} g, ca. ${Math.max(1, Math.round(m.stats.printHours))} h`];
+    if (m.tier === 'laser') x = ['Laser', `${fmt(m.stats.cutLen)} m Schnitt`];
+    if (m.tier === 'wood') x = ['Zuschnitt', `${m.flat.length} Teile`];
+    $('#sum').innerHTML = `<div class="s s-cost"><span>Kosten ca.</span><b>${ef.format(m.cost.total)}</b></div>` +
+      `<div class="s"><span>Außen, cm</span><b>${fmt(d.L / 10)} × ${fmt(d.D / 10)} × ${fmt(d.H / 10)}</b></div>` +
+      `<div class="s s-x"><span>${esc(x[0])}</span><b>${esc(x[1])}</b></div>` +
+      `<button type="button" class="btn tape" data-go="tab-files">Dateien</button>`;
     $('#warn').innerHTML = m.warn.map(w => `<li>${esc(w)}</li>`).join('');
     renderParts(m); renderSteps(m); renderCost(m); renderFiles(m);
   }
-  const flat = m => m.flat.length;
 
+  let bigList = [];
   function renderParts(m) {
     const rows = cutList(m);
     const head = rows[0], body = rows.slice(1);
@@ -147,7 +152,8 @@ import { mbbox } from './mesh.js';
     if (m.hw.length) h += `<h3>Kaufteile</h3><ul class="hw">${m.hw.map(x => `<li>${x.qty ? `${esc(x.qty)} × ` : ''}${esc(x.item)}${x.note ? ` <span class="hint">(${esc(x.note)})</span>` : ''}</li>`).join('')}</ul>`;
     const prev = planPreview(m);
     h += `<h3>${m.tier === 'laser' ? 'Schnittplatten' : m.tier === 'wood' ? 'Bauplan' : 'Druckplatten und Plan'}</h3><div class="sheets">` +
-      prev.map(p => `<figure class="sheet ${p.caption.startsWith('Bauplan') ? 'wide' : ''}">${p.svg}<figcaption>${esc(p.caption)}</figcaption></figure>`).join('') + '</div>';
+      prev.map((p, i) => `<figure class="sheet"><button type="button" class="zoom" data-big="${i}" aria-label="${esc(p.caption)} groß ansehen">${p.svg}</button><figcaption>${esc(p.caption)} <span class="hint">· antippen zum Vergrößern</span></figcaption></figure>`).join('') + '</div>';
+    bigList = prev;
     $('#pane-parts').innerHTML = h;
   }
 
@@ -169,8 +175,16 @@ import { mbbox } from './mesh.js';
     h += `<label>${esc(mat.name)} (${unit})<input type="number" step="0.5" min="0" id="pMat" value="${mat.eur}"></label>`;
     if (P.tier === 'hybrid') h += `<label>PETG (€/kg)<input type="number" step="0.5" min="0" id="pPetg" value="${P.price.m2[P.mat.print] || 22}"></label>`;
     if (P.tier === 'hybrid' || P.tier === 'wood') h += `<label>Zuschnitt (€ je Schnitt)<input type="number" step="0.1" min="0" data-k="price.cut" value="${P.price.cut}"></label>`;
-    if (P.tier === 'laser') h += `<label>Laser (€ je Meter Schnitt)<input type="number" step="0.05" min="0" data-k="price.laserM" value="${P.price.laserM}"></label><label>Grundgebühr (€)<input type="number" step="1" min="0" data-k="price.laserBase" value="${P.price.laserBase}"></label>`;
+    if (P.tier === 'laser') {
+      const own = P.price.laserMode === 'own';
+      h += `<label>Wo wird gelasert?<select data-k="price.laserMode"><option value="online"${own ? '' : ' selected'}>Online-Laserdienst</option><option value="own"${own ? ' selected' : ''}>Makerspace oder eigener Laser</option></select></label>`;
+      h += own
+        ? `<label>Laserzeit (€ je Meter Schnitt)<input type="number" step="0.05" min="0" data-k="price.own.m" value="${P.price.own.m}"></label>`
+        : `<label>Schnitt (€ je Meter)<input type="number" step="0.1" min="0" data-k="price.online.m" value="${P.price.online.m}"></label><label>Grundgebühr je Datei (€)<input type="number" step="1" min="0" data-k="price.online.base" value="${P.price.online.base}"></label><label>Versand (€)<input type="number" step="0.5" min="0" data-k="price.online.ship" value="${P.price.online.ship}"></label>`;
+    }
     h += '</div>';
+    if (P.tier === 'laser') h += `<h3>Abgleich mit echten Angeboten</h3><p class="hint">Stand Dezember 2026, Standardbox 400 × 160 × 140 mm, Pappel-Sperrholz 4 mm, Deckel oben, mit den Dateien aus diesem Tool hochgeladen:</p><ul class="hw"><li>cutcraft.de: 47 € plus 10 € Versand, alle Teile in einer Datei. Als zwei Dateien rund 20 € mehr.</li><li>formulor.de: 106 € plus 6 € Versand, zwei Platten 790 × 384 mm. Dort zählt die Laserzeit stark (rund 5 € je Meter).</li><li>Diese Schätzung ist auf das günstigere Angebot eingestellt. Vor der Bestellung die Datei beim Dienst selbst hochladen, die Preise liegen weit auseinander.</li></ul>`;
+    if (P.tier === 'wood') h += `<h3>Zum Vergleich</h3><p class="hint">Buche-Leimholz 18 mm kostet im Baumarkt als ganze Platte etwa 40 bis 50 € je m², zugeschnitten aus dem Online-Shop etwa 80 bis 100 € je m² plus Versand (Stand Dezember 2026). Die Schätzung geht vom Baumarkt mit Zuschnitt vor Ort aus.</p>`;
     $('#pane-cost').innerHTML = h;
     $('#pMat').addEventListener('change', e => { const v = parseFloat(e.target.value); if (v >= 0) { P.price.m2[mat.id] = v; changed(); } });
     $('#pPetg')?.addEventListener('change', e => { const v = parseFloat(e.target.value); if (v >= 0) { P.price.m2[P.mat.print] = v; changed(); } });
@@ -223,25 +237,55 @@ import { mbbox } from './mesh.js';
     btn.disabled = false; btn.textContent = label;
   }
 
-  // ---------- Reiter ----------
+  // ---------- Reiter: Gestalten und Ergebnis ----------
   const tabs = $$('[role=tab]');
-  function showTab(id) {
+  const lastTab = { cfg: 'tab-dims', res: 'tab-parts' };
+  function showTab(id, focus = false, scroll = true) {
+    const tab = document.getElementById(id);
+    if (!tab) return;
+    const mode = tab.closest('[role=tablist]').dataset.mode;
+    for (const l of $$('.nav [role=tablist]')) l.hidden = l.dataset.mode !== mode;
+    for (const b of $$('.mode')) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
     for (const t of tabs) {
-      const on = t.id === id;
+      const on = t === tab;
       t.setAttribute('aria-selected', String(on)); t.tabIndex = on ? 0 : -1;
       document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
     }
+    lastTab[mode] = id;
     try { localStorage.setItem(KEY + '.tab', id); } catch { /* egal */ }
+    if (focus) tab.focus();
+    // Nur zurückscrollen, wenn der Anfang des Bereichs unter der festen Leiste verschwunden ist
+    if (scroll) {
+      const navB = $('.nav').getBoundingClientRect().bottom, top = $('#warn').getBoundingClientRect().top;
+      if (top < navB - 2) window.scrollBy({ top: top - navB - 4, behavior: 'instant' });
+    }
   }
-  tabs.forEach((t, i) => {
-    t.addEventListener('click', () => showTab(t.id));
-    t.addEventListener('keydown', e => {
-      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
-      const n = tabs[(i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
-      showTab(n.id); n.focus();
+  for (const list of $$('.nav [role=tablist]')) {
+    const ts = [...list.querySelectorAll('[role=tab]')];
+    ts.forEach((t, i) => {
+      t.addEventListener('click', () => showTab(t.id));
+      t.addEventListener('keydown', e => {
+        if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+        showTab(ts[(i + (e.key === 'ArrowRight' ? 1 : ts.length - 1)) % ts.length].id, true);
+      });
     });
+  }
+  for (const b of $$('.mode')) b.addEventListener('click', () => showTab(lastTab[b.dataset.mode]));
+  document.addEventListener('click', e => {
+    const go = e.target.closest('[data-go]');
+    if (go) { showTab(go.dataset.go); return; }
+    const z = e.target.closest('[data-big]');
+    if (z) {
+      const p = bigList[+z.dataset.big];
+      if (!p) return;
+      $('#bigTitle').textContent = p.caption;
+      $('#bigBody').innerHTML = p.svg;
+      $('#bigDlg').showModal();
+    }
   });
-  try { const t = localStorage.getItem(KEY + '.tab'); if (t && document.getElementById(t)) showTab(t); } catch { /* egal */ }
+  $('#bigClose').addEventListener('click', () => $('#bigDlg').close());
+  $('#bigDlg').addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+  try { const t = localStorage.getItem(KEY + '.tab'); if (t && document.getElementById(t)) showTab(t, false, false); } catch { /* egal */ }
 
   let toastT = 0;
   function toast(msg) {
