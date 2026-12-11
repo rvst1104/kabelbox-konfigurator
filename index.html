@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kabelbox-Konfigurator</title>
+<meta name="claude:search" content="Ein Konfigurator für Kabelboxen nach Maß: Länge, Tiefe und Höhe eingeben, Deckelart, Kabelaussparungen und Lüftung wählen und die Box live in 3D drehen. Vier Ausführungen von günstig bis hochwertig: gedruckte Eckverbinder mit Baumarkt-Platten, komplett 3D-gedruckt, Lasercut-Sperrholz mit Fingerzinken oder Massivholz. Liefert STL-, SVG- und DXF-Dateien, Zuschnittliste, Kostenschätzung und Bauanleitung, ähnlich einem Möbel- oder Box-Generator.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/app.css">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+</head>
+<body>
+<header class="top">
+  <div>
+    <h1>Kabelbox nach Maß</h1>
+    <p class="lede">Maße eingeben, Ausführung wählen, Dateien und Bauanleitung mitnehmen. Vom gedruckten Eckverbinder bis zur Eichenbox.</p>
+  </div>
+</header>
+
+<main class="work">
+  <section class="stage" aria-label="3D-Vorschau">
+    <div id="view" class="view"></div>
+    <div class="tape" id="tape" aria-live="polite">400 × 160 × 140 mm</div>
+    <div class="hud">
+      <button type="button" id="openBtn" class="chip">Deckel öffnen</button>
+      <label class="chip slider"><span>Explosion</span><input type="range" id="explode" min="0" max="1" step="0.01" value="0" aria-label="Explosionsansicht"></label>
+      <button type="button" id="fitBtn" class="chip" aria-label="Ansicht zurücksetzen">Zurücksetzen</button>
+    </div>
+    <p class="loading" id="loading">3D-Vorschau wird geladen …</p>
+  </section>
+
+  <aside class="panel" aria-label="Einstellungen">
+    <div class="group">
+      <label class="lbl" for="preset">Vorlage</label>
+      <select id="preset"><option value="">Eigene Maße</option></select>
+    </div>
+
+    <fieldset class="group">
+      <legend class="lbl">Maße in mm</legend>
+      <div class="seg" role="radiogroup" aria-label="Maßbezug">
+        <label><input type="radio" name="dimMode" value="outer" data-k="dimMode"><span>Außenmaß</span></label>
+        <label><input type="radio" name="dimMode" value="inner" data-k="dimMode"><span>Innenmaß</span></label>
+      </div>
+      <div class="dims">
+        <label>Länge<input type="number" inputmode="numeric" min="60" max="1500" step="1" data-k="L" id="inL"></label>
+        <label>Tiefe<input type="number" inputmode="numeric" min="60" max="800" step="1" data-k="D" id="inD"></label>
+        <label>Höhe<input type="number" inputmode="numeric" min="50" max="600" step="1" data-k="H" id="inH"></label>
+      </div>
+      <details class="assist">
+        <summary>Maße aus der Steckdosenleiste berechnen</summary>
+        <div class="dims">
+          <label>Leiste lang<input type="number" id="sL" value="340" min="100" max="900"></label>
+          <label>breit<input type="number" id="sW" value="55" min="30" max="120"></label>
+          <label>hoch<input type="number" id="sH" value="42" min="20" max="90"></label>
+        </div>
+        <label class="row">Steckernetzteile darin
+          <select id="sN"><option value="0">keine</option><option value="1">1</option><option value="2" selected>2</option><option value="3">3</option><option value="4">4 oder mehr</option></select>
+        </label>
+        <button type="button" class="btn" id="assistBtn">Innenmaße übernehmen</button>
+        <p class="hint">Vorschlag mit Platz für Stecker und Kabelbögen. Mit den echten Steckern nachprüfen.</p>
+      </details>
+    </fieldset>
+
+    <fieldset class="group">
+      <legend class="lbl">Ausführung</legend>
+      <div class="tiers" id="tiers" role="radiogroup" aria-label="Ausführung"></div>
+    </fieldset>
+
+    <div class="group two">
+      <label class="lbl-in">Material<select id="mat"></select></label>
+      <label class="lbl-in" id="colorWrap">Druckfarbe<select id="color" data-k="color"></select></label>
+    </div>
+
+    <fieldset class="group">
+      <legend class="lbl">Deckel</legend>
+      <div class="seg three" role="radiogroup" aria-label="Deckel">
+        <label><input type="radio" name="lid" value="top" data-k="lid"><span>Oben abnehmbar</span></label>
+        <label><input type="radio" name="lid" value="slide" data-k="lid"><span>Schiebedeckel</span></label>
+        <label id="flapOpt"><input type="radio" name="lid" value="flap" data-k="lid"><span>Klappe vorne</span></label>
+      </div>
+      <p class="hint" id="lidHint"></p>
+    </fieldset>
+
+    <fieldset class="group">
+      <legend class="lbl">Kabeldurchlass</legend>
+      <label class="row">Wo
+        <select data-k="cable">
+          <option value="both">Beide Stirnseiten</option><option value="left">Nur links</option><option value="right">Nur rechts</option>
+          <option value="back">Hinten mittig</option><option value="none">Keiner</option>
+        </select>
+      </label>
+      <div class="dims two">
+        <label>Breite<input type="number" min="15" max="120" step="1" data-k="cableW"></label>
+        <label>Tiefe<input type="number" min="10" max="200" step="1" data-k="cableH"></label>
+      </div>
+    </fieldset>
+
+    <fieldset class="group checks">
+      <legend class="lbl">Extras</legend>
+      <label><input type="checkbox" data-k="vents"> Lüftung in der Rückwand</label>
+      <label><input type="checkbox" data-k="feet"> Füße oder Filzgleiter</label>
+      <label><input type="checkbox" data-k="grip"> Griffloch im Deckel</label>
+    </fieldset>
+
+    <details class="group fine">
+      <summary class="lbl">Feineinstellungen</summary>
+      <div data-tier="hybrid print">
+        <label class="row">Druckfläche (mm)<input type="number" min="150" max="400" data-k="print.bed"></label>
+      </div>
+      <div data-tier="hybrid">
+        <label class="row">Spiel im Schlitz (mm)<input type="number" min="0" max="1" step="0.05" data-k="hyb.cl"></label>
+        <label class="row">Schenkellänge der Ecken (mm)<input type="number" min="20" max="60" step="1" data-k="hyb.arm"></label>
+      </div>
+      <div data-tier="print">
+        <label class="row">Spiel der Zinken (mm)<input type="number" min="0" max="0.6" step="0.05" data-k="print.cl"></label>
+      </div>
+      <div data-tier="laser">
+        <label class="row">Schnittbreite (mm)<input type="number" min="0" max="0.5" step="0.01" data-k="laser.kerf"></label>
+        <label class="row">Zinkenbreite (0 = automatisch)<input type="number" min="0" max="40" step="1" data-k="laser.finger"></label>
+        <div class="dims two">
+          <label>Platte breit<input type="number" min="200" max="1200" data-k="laser.sheetW"></label>
+          <label>Platte hoch<input type="number" min="200" max="1200" data-k="laser.sheetH"></label>
+        </div>
+      </div>
+      <div data-tier="wood">
+        <label class="row">Verbindung
+          <select data-k="wood.join"><option value="dowel">Holzdübel</option><option value="screw">Schrauben</option></select>
+        </label>
+      </div>
+      <button type="button" class="btn ghost" id="resetBtn">Alles zurücksetzen</button>
+    </details>
+  </aside>
+</main>
+
+<section class="results">
+  <div class="figs" id="figs"></div>
+  <ul class="warn" id="warn"></ul>
+  <p class="safety"><strong>Wärme:</strong> Steckdosenleisten und Netzteile werden warm. Lüftung frei lassen, Druckteile aus PETG oder ASA, kein PLA.</p>
+
+  <div class="tabs" role="tablist" aria-label="Ergebnisse">
+    <button role="tab" id="tab-parts" aria-controls="pane-parts" aria-selected="true">Teile und Pläne</button>
+    <button role="tab" id="tab-steps" aria-controls="pane-steps" aria-selected="false">Bauanleitung</button>
+    <button role="tab" id="tab-cost" aria-controls="pane-cost" aria-selected="false">Kosten</button>
+    <button role="tab" id="tab-files" aria-controls="pane-files" aria-selected="false">Dateien</button>
+  </div>
+  <div class="pane" role="tabpanel" id="pane-parts" aria-labelledby="tab-parts"></div>
+  <div class="pane" role="tabpanel" id="pane-steps" aria-labelledby="tab-steps" hidden></div>
+  <div class="pane" role="tabpanel" id="pane-cost" aria-labelledby="tab-cost" hidden></div>
+  <div class="pane" role="tabpanel" id="pane-files" aria-labelledby="tab-files" hidden></div>
+</section>
+
+<footer class="foot">Alle Preise sind Richtwerte. Maße und Passungen vor dem Bau mit einem Probeteil prüfen.</footer>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/clipper-lib@6.4.2/clipper.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
