@@ -132,10 +132,12 @@
         <label><input type="checkbox" data-k="vents"> Lüftung in der Rückwand</label>
         <label><input type="checkbox" data-k="feet"> Füße oder Filzgleiter</label>
         <label><input type="checkbox" data-k="grip"> Griffloch im Deckel</label>
+        <label><input type="checkbox" data-k="soft"> Ecken abrunden (Deckel, Klappe, Kabeldurchlass)</label>
       </fieldset>
       <p class="safety"><strong>Wärme:</strong> Steckdosenleisten und Netzteile werden warm. Lüftung frei lassen, Druckteile aus PETG oder ASA, kein PLA.</p>
       <details class="group fine">
         <summary class="lbl">Feineinstellungen</summary>
+        <label class="row">Eckenradius beim Abrunden (mm)<input type="number" min="1" max="10" step="0.5" data-k="softR"></label>
         <div data-tier="hybrid print">
           <label class="row">Druckfläche (mm)<input type="number" min="150" max="400" data-k="print.bed"></label>
         </div>

@@ -1,5 +1,5 @@
 // Parametrisches Modell der Kabelbox. Eine Quelle der Wahrheit für Vorschau, Pläne, Dateien und Kosten.
-import { boolOp, offset, rect, circle, stadium, uNotch, bbox, mapShapes, perimeter } from './geom2d.js';
+import { boolOp, offset, rect, circle, stadium, uNotch, roundRect, bbox, mapShapes, perimeter } from './geom2d.js';
 import { extrude, orthoSolid, transform, toOrigin, merge, volume, mbbox, canonKey } from './mesh.js';
 import { nest } from './export.js';
 
@@ -52,7 +52,7 @@ export const PRESETS = [
 export const DEFAULTS = {
   L: 400, D: 160, H: 140, dimMode: 'outer', tier: 'hybrid', lid: 'top',
   mat: { hybrid: 'mdf6', print: 'petg3', laser: 'pa4', wood: 'bu18' },
-  cable: 'both', cableW: 45, cableH: 40, vents: true, feet: true, grip: true, color: '#3b4247',
+  cable: 'both', cableW: 45, cableH: 40, vents: true, feet: true, grip: true, soft: true, softR: 3, color: '#3b4247',
   hyb: { skin: 2.4, arm: 30, cl: 0.25 },
   laser: { kerf: 0.15, finger: 0, sheetW: 800, sheetH: 450, cutColor: '#ff0000' },
   print: { cl: 0.15, bed: 256 },
@@ -244,14 +244,16 @@ function makeCuts(P, d, g) {
   const maxDepth = (g.zIn[1] - g.zIn[0]) * 0.75;
   const w = clamp(P.cableW, 15, 120), h = clamp(P.cableH, w / 2 + 1, Math.max(w / 2 + 1, maxDepth));
   const sides = { both: ['l', 'r'], left: ['l'], right: ['r'], back: ['b'], none: [] }[P.cable] || [];
+  const fr = softR(P);
+  const notch = (uc, top, f) => fromBottom ? uNotch(uc, 0, w, h, 1, 12, f) : uNotch(uc, top, w, h, -1, 12, f);
   for (const sd of sides) {
     if (sd === 'b') {
       const top = g.backTop;
-      cuts.push({ axis: 'y', range: g.yB, kind: 'cable', side: 'b', poly: fromBottom ? uNotch(d.L / 2, 0, w, h, 1) : uNotch(d.L / 2, top, w, h, -1) });
+      cuts.push({ axis: 'y', range: g.yB, kind: 'cable', side: 'b', poly: notch(d.L / 2, top, fr), base: notch(d.L / 2, top, 0) });
     } else {
       const top = sd === 'l' ? g.topL : g.topR;
       const uc = (g.ySide[0] + g.ySide[1]) / 2;
-      cuts.push({ axis: 'x', range: sd === 'l' ? g.xL : g.xR, kind: 'cable', side: sd, poly: fromBottom ? uNotch(uc, 0, w, h, 1) : uNotch(uc, top, w, h, -1) });
+      cuts.push({ axis: 'x', range: sd === 'l' ? g.xL : g.xR, kind: 'cable', side: sd, poly: notch(uc, top, fr), base: notch(uc, top, 0) });
     }
   }
   if (P.vents) {
@@ -282,7 +284,7 @@ function cutPolys(p, cuts) {
     const [ca, cb] = UV[ct.axis], slab = p.b[p.n];
     const onA = p.n === ca;
     const strip = onA ? rect(slab[0], -1e4, slab[1], 1e4) : rect(-1e4, slab[0], 1e4, slab[1]);
-    const res = boolOp('inter', [{ outer: ct.poly, holes: [] }], [strip]);
+    const res = boolOp('inter', [{ outer: ct.base || ct.poly, holes: [] }], [strip]);
     if (!res.length) continue;
     const k = onA ? 1 : 0, other = onA ? cb : ca;
     let a = Infinity, b = -Infinity;
@@ -295,7 +297,8 @@ function cutPolys(p, cuts) {
 
 function panelShapes(p, cuts) {
   const [a, b] = UV[p.n];
-  let base = [{ outer: rect(p.b[a][0], p.b[b][0], p.b[a][1], p.b[b][1]), holes: [] }];
+  const r0 = [p.b[a][0], p.b[b][0], p.b[a][1], p.b[b][1]];
+  let base = [{ outer: p.round ? roundRect(...r0, p.round.r, p.round.c) : rect(...r0), holes: [] }];
   if (p.add && p.add.length) base = boolOp('union', base, p.add);
   // Ausschnitte an der Plattenkante etwas über die Kante hinaus verlängern, sonst entstehen entartete Löcher
   const ext = (lo, hi, k) => [Math.abs(lo - p.b[k][0]) < 1e-6 ? lo - 1 : lo, Math.abs(hi - p.b[k][1]) < 1e-6 ? hi + 1 : hi];
@@ -312,14 +315,28 @@ function panelMesh(p, shapes) {
   return transform(m, (u, v, w) => [w0 + w, u, v]);
 }
 
-function gripHoles(p, d) {
+// Abrunden: Radius in mm oder 0
+const softR = P => (P.soft ? clamp(+P.softR || 0, 0, 10) : 0);
+
+// Welche Ecken eines Teils frei liegen und gerundet werden (nur Deckel und Klappe, die Kasten-Ecken sind Verbindungen)
+function softCorners(p, d, r) {
+  if (!r) return null;
+  if (p.id === 'deckel') {
+    const c = { top: [1, 1, 1, 1], slide: [0, 1, 1, 0], slideF: [1, 1, 0, 0] }[d.lid];
+    return c ? { r, c } : null;
+  }
+  if (p.id === 'klappe') return { r, c: [0, 0, 1, 1] };
+  return null;
+}
+
+function gripHoles(p, d, fr = 0) {
   const { L, D, H } = d;
   if (p.id === 'deckel') {
     if (d.lid === 'slide') return [stadium(p.b.x[1] - 32, (p.b.y[0] + p.b.y[1]) / 2, 50, 20, false)];
     if (d.lid === 'slideF') return [stadium(L / 2, p.b.y[0] + 32, 50, 20, true)];
     return [stadium(L / 2, D / 2, 50, 20, true)];
   }
-  if (p.id === 'klappe') return [uNotch(L / 2, p.b.z[1], 36, 14, -1)];
+  if (p.id === 'klappe') return [fr ? uNotch(L / 2, p.b.z[1], 36, 18.5 + fr, -1, 12, fr) : uNotch(L / 2, p.b.z[1], 36, 14, -1)];
   return [];
 }
 
@@ -512,7 +529,8 @@ export function build(P) {
     const sideCut = cuts.find(c => c.kind === 'cable' && c.axis === 'x');
     if (sideCut && (D / 2 - P.cableW / 2 < conn.a + 3)) warn.push('Die seitliche Kabelaussparung reicht bis in die Eckverbinder. Mach die Box tiefer oder die Aussparung schmaler.');
     for (const p of ps) {
-      p.holes = P.grip ? gripHoles(p, d) : [];
+      p.holes = P.grip ? gripHoles(p, d, softR(P)) : [];
+      p.round = softCorners(p, d, softR(P));
       const shapes = panelShapes(p, cuts);
       parts3d.push({ id: p.id, name: p.name, mesh: panelMesh(p, shapes), color: d.mat.color, group: p.role === 'lid' ? 'lid' : 'body', kind: 'panel' });
       flat.push({ id: p.id, name: p.name, shapes: norm(shapes), t, marks: [], qty: 1 });
@@ -536,7 +554,7 @@ export function build(P) {
     // Laufleisten an Kabelaussparungen unterbrechen, sonst versperren sie den Schlitz
     for (const rl of ps.filter(p => p.role === 'rail')) {
       const ax = rl.wall === 'l' || rl.wall === 'r' ? 'y' : 'x';
-      const gaps = cuts.filter(c => c.kind === 'cable' && c.side === rl.wall).map(c => { const b = bbox([{ outer: c.poly, holes: [] }]); return [b.x0 - 3, b.x1 + 3]; });
+      const gaps = cuts.filter(c => c.kind === 'cable' && c.side === rl.wall).map(c => { const b = bbox([{ outer: c.base || c.poly, holes: [] }]); return [b.x0 - 3, b.x1 + 3]; });
       if (!gaps.length) continue;
       const segs = subtractIntervals(rl.b[ax], gaps).filter(([a, b]) => b - a > 15);
       ps.splice(ps.indexOf(rl), 1, ...segs.map(([a, b], i) => {
@@ -559,7 +577,8 @@ export function build(P) {
     }
     const color = tier === 'print' ? P.color : d.mat.color;
     for (const p of ps) {
-      p.holes = [...(P.grip ? gripHoles(p, d) : []), ...(p.extraHoles || [])];
+      p.holes = [...(P.grip ? gripHoles(p, d, softR(P)) : []), ...(p.extraHoles || [])];
+      p.round = softCorners(p, d, softR(P));
       const shapes = panelShapes(p, cuts);
       const tp = thick(p);
       parts3d.push({ id: p.id, name: p.name, mesh: panelMesh(p, shapes), color, group: p.role === 'lid' ? 'lid' : 'body', kind: tier === 'print' ? 'print' : 'panel' });
@@ -704,9 +723,12 @@ function buildSteps(P, d, flat, prints, conn, sheets, plates) {
   const { L, D, H, t, lid } = d;
   const cableTxt = { both: 'an beiden Stirnseiten', left: 'links', right: 'rechts', back: 'hinten', none: '' }[P.cable];
   const notchTxt = P.cable !== 'none' ? `Kabelaussparung ${cableTxt}: ${P.cableW} mm breit, ${P.cableH} mm tief, ${lid === 'flap' ? 'von unten' : 'von oben'} offen, mittig.` : '';
+  const fr = softR(P);
+  const softTxt = fr ? `Ecken abrunden: die freien Ecken ${lid === 'flap' ? 'der Klappe' : 'des Deckels'}${P.cable !== 'none' ? ' und die Kanten am Kabeldurchlass' : ''} mit Radius ${fr.toString().replace('.', ',')} mm anzeichnen (eine Münze hilft) und mit Feile oder Schleifklotz rund schleifen.` : '';
   if (P.tier === 'hybrid') {
     s.push(`Platten nach der Zuschnittliste im Baumarkt schneiden lassen (${d.mat.name}). Die Maße sind pro Seite schon 0,5 mm kürzer, damit Toleranzen im Zuschnitt nicht stören.`);
     if (notchTxt) s.push(`${notchTxt} Anzeichnen nach Bauplan, zwei Löcher mit dem Forstnerbohrer (Ø ${P.cableW} mm) oder Lochsäge bohren und den Rest mit der Stichsäge ausschneiden. Kanten schleifen.`);
+    if (softTxt) s.push(softTxt);
     if (P.vents) s.push('Lüftungslöcher Ø 10 mm in die Rückwand bohren (Positionen im Bauplan). Eine Lage Malerkrepp auf der Rückseite verhindert Ausrisse.');
     if (P.grip) s.push(`Griffloch in den Deckel: zwei Bohrungen Ø 20 mm im Abstand von 30 mm, Steg mit der Stichsäge entfernen.`);
     s.push(`Eckverbinder drucken: ${prints.reduce((a, p) => a + p.qty, 0)} Teile, PETG, 0,2 mm Schicht, 3 Wände, 25 % Infill, keine Stützen. Die Teile liegen in der Datei schon richtig herum. Erst eine Ecke drucken und mit einem Plattenrest testen: Die Platte soll stramm, aber ohne Hammer sitzen. Ist es zu stramm, im Tool das Spiel um 0,05 mm erhöhen.`);
@@ -735,6 +757,7 @@ function buildSteps(P, d, flat, prints, conn, sheets, plates) {
       ? 'Schraublöcher nach Bauplan anzeichnen. Löcher in den überdeckenden Platten mit 4,5 mm durchbohren und ansenken, in die Stirnkanten mit 2,5 mm vorbohren.'
       : `Dübellöcher nach Bauplan anzeichnen (rote Kreise). Mit Dübelhilfe oder Bohrschablone ${t >= 15 ? '8' : '6'} mm bohren: in den Flächen ${t - 6} mm tief, in den Stirnkanten 20 mm tief.`);
     if (notchTxt) s.push(`${notchTxt} Zwei Bohrungen mit dem Forstnerbohrer, den Rest mit der Stichsäge. Kanten mit einer Feile runden.`);
+    if (softTxt) s.push(softTxt);
     if (P.vents) s.push('Lüftungslöcher Ø 10 mm in die Rückwand bohren.');
     s.push('Alle Kanten mit 120er und 180er Papier leicht brechen. Dann trocken zusammenstecken, Leim angeben und mit Zwingen pressen. Diagonalen messen, beide sollen gleich lang sein.');
     s.push('Nach dem Trocknen fein schleifen (240er) und zweimal Hartwachsöl auftragen.');

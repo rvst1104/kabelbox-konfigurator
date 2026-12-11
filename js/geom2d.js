@@ -81,16 +81,44 @@ export function stadium(cx, cy, len, wid, alongX = true, n = 10) {
 }
 
 // U-förmige Aussparung, offen zur Kante edgeV. dir = -1: Aussparung geht von oben nach unten.
-export function uNotch(uc, edgeV, w, h, dir = -1, n = 12) {
+// fillet > 0 rundet die beiden Ecken ab, an denen die Aussparung auf die Plattenkante trifft.
+export function uNotch(uc, edgeV, w, h, dir = -1, n = 12, fillet = 0) {
   const r = w / 2, depth = Math.max(h, r + 0.5);
   const cv = edgeV + dir * (depth - r);
   const out = edgeV - dir * 5;
-  const p = [[uc - r, out], [uc - r, cv]];
+  const R = Math.max(0, Math.min(fillet, depth - r - 0.5));
+  const p = [];
+  if (R > 0.3) {
+    const m = 5, cy = edgeV + dir * R, a0 = -dir * Math.PI / 2;
+    p.push([uc - r - R, out], [uc - r - R, edgeV]);
+    for (let i = 1; i < m; i++) { const a = a0 * (1 - i / m); p.push([uc - r - R + R * Math.cos(a), cy + R * Math.sin(a)]); }
+    p.push([uc - r, cy]);
+  } else p.push([uc - r, out]);
+  p.push([uc - r, cv]);
   for (let i = 1; i < n; i++) {
     const a = Math.PI - (i / n) * Math.PI;
     p.push([uc + r * Math.cos(a), cv + dir * r * Math.sin(a)]);
   }
-  p.push([uc + r, cv], [uc + r, out]);
+  p.push([uc + r, cv]);
+  if (R > 0.3) {
+    const m = 5, cy = edgeV + dir * R, a1 = Math.PI + dir * Math.PI / 2;
+    p.push([uc + r, cy]);
+    for (let i = 1; i < m; i++) { const a = Math.PI + (a1 - Math.PI) * (i / m); p.push([uc + r + R + R * Math.cos(a), cy + R * Math.sin(a)]); }
+    p.push([uc + r + R, edgeV], [uc + r + R, out]);
+  } else p.push([uc + r, out]);
+  return p;
+}
+
+// Rechteck, einzelne Ecken abgerundet. Reihenfolge der Ecken: (x0,y0), (x1,y0), (x1,y1), (x0,y1)
+export function roundRect(x0, y0, x1, y1, r, corners = [1, 1, 1, 1], n = 6) {
+  r = Math.min(r, (x1 - x0) / 2 - 0.1, (y1 - y0) / 2 - 0.1);
+  if (!(r > 0.3)) return rect(x0, y0, x1, y1);
+  const cs = [[x0, y0, x0 + r, y0 + r, Math.PI], [x1, y0, x1 - r, y0 + r, 1.5 * Math.PI], [x1, y1, x1 - r, y1 - r, 0], [x0, y1, x0 + r, y1 - r, 0.5 * Math.PI]];
+  const p = [];
+  cs.forEach(([x, y, cx, cy, a0], i) => {
+    if (!corners[i]) { p.push([x, y]); return; }
+    for (let k = 0; k <= n; k++) { const a = a0 + (k / n) * Math.PI / 2; p.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]); }
+  });
   return p;
 }
 
