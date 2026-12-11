@@ -1,5 +1,7 @@
 # Kabelbox nach Maß
 
+**Online:** https://rvst1104.github.io/kabelbox-konfigurator/ · Code: https://github.com/rvst1104/kabelbox-konfigurator
+
 Ein Web-Konfigurator für Kabelboxen, die eine Steckdosenleiste samt Netzteilen verstecken. Man gibt die Maße ein (oder lässt sie aus der Leiste berechnen), wählt Deckel, Kabeldurchlässe und eine Ausführung und bekommt alle Fertigungsdaten: STL-Dateien, Laser-Zeichnungen, Zuschnittliste, bemaßten Bauplan, Kostenschätzung und eine Bauanleitung. Das Modell ist durchgehend parametrisch, jede Änderung baut alle Teile neu auf.
 
 ## Ausführungen
@@ -52,4 +54,4 @@ Alle Eingaben werden lokal im Browser gespeichert (`localStorage`).
 Abhängigkeiten kommen per CDN (jsDelivr): three.js 0.170.0 und clipper-lib 6.4.2. Es gibt keinen Build-Schritt.
 
 ## Öffentlich bereitstellen
-Als Claude-Artifact funktionieren Downloads nur für Personen aus der eigenen Organisation. Für alle anderen den Ordner statisch hosten, z. B. mit **GitHub Pages**: Repository anlegen, Ordnerinhalt hochladen, unter Settings → Pages den Branch wählen. Außerhalb von Claude nutzt die Seite automatisch normale Browser-Downloads.
+Als Claude-Artifact funktionieren Downloads nur für Personen aus der eigenen Organisation. Für alle anderen läuft die Seite auf **GitHub Pages** (Repository `rvst1104/kabelbox-konfigurator`, Branch `main`, Ordner `/`). Für ein Update den Ordnerinhalt ins Repository kopieren und pushen; Pages baut die Seite in etwa einer Minute neu. Außerhalb von Claude nutzt die Seite automatisch normale Browser-Downloads.
