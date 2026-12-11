@@ -55,3 +55,8 @@ Abhängigkeiten kommen per CDN (jsDelivr): three.js 0.170.0 und clipper-lib 6.4.
 
 ## Öffentlich bereitstellen
 Als Claude-Artifact funktionieren Downloads nur für Personen aus der eigenen Organisation. Für alle anderen läuft die Seite auf **GitHub Pages** (Repository `rvst1104/kabelbox-konfigurator`, Branch `main`, Ordner `/`). Für ein Update den Ordnerinhalt ins Repository kopieren und pushen; Pages baut die Seite in etwa einer Minute neu. Außerhalb von Claude nutzt die Seite automatisch normale Browser-Downloads.
+
+## Lizenz
+MIT, siehe [`LICENSE`](LICENSE). Die generierten Dateien (STL, SVG, DXF, Pläne) darfst du frei nutzen, auch für eigene Projekte und zum Weitergeben.
+
+Fremdbibliotheken, per CDN geladen und nicht im Repository: [three.js](https://github.com/mrdoob/three.js) (MIT) und [clipper-lib](https://www.npmjs.com/package/clipper-lib) (Boost Software License 1.0).
